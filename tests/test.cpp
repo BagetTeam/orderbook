@@ -167,12 +167,20 @@ TEST_F(OrderBookTest, CrossingBuyFillsInTimePriority) {
     EXPECT_FALSE(book.orderExists(200)); // fully filled, so nothing rests
 }
 
+
 TEST_F(OrderBookTest, CancelRemovesOrderAndEmptyLevel) {
-    engine.submit(Order(3, Side::Buy, OrderType::Cancel, std::nullopt, 1));
+    engine.submit(Order(3, Side::Buy, OrderType::Cancel, std::nullopt, std::nullopt));
 
     EXPECT_FALSE(book.orderExists(3));
     EXPECT_EQ(book.getDepth(Side::Buy, 5), (Depth{{100, 40}}));
 }
+
+TEST_F(OrderBookTest, CancelNonExistingOrder) {
+    engine.submit(Order(99, Side::Buy, OrderType::Cancel, std::nullopt, std::nullopt));
+    
+    
+}
+
 
 TEST_F(OrderBookTest, SubmittingDuplicateIdThrows) {
     EXPECT_THROW(engine.submit(Order(1, Side::Buy, OrderType::Limit, 98, 5)),
