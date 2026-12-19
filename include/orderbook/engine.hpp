@@ -62,7 +62,7 @@ public:
                                 fill});
 
             taker.fill(fill);
-            book_.updateOrderQuantity(maker->getOrderId(), fill);
+            book_.removeOrderQuantity(maker->getOrderId(), fill);
         }
     }
 
