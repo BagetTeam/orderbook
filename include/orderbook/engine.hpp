@@ -4,7 +4,6 @@
 #include "types.hpp"
 #include "orderbook.hpp"
 #include "shared.hpp"
-#include <variant>
 
 // matching engine determines when an incoming order can execute against them.
 class MatchingEngine {
@@ -49,45 +48,6 @@ public:
                 book_.removeOrder(cancelOrder.id);
             }
         }, req);
-        // switch (order.getOrderType()) {
-        //     case OrderType::Market:
-        //         if (oldOrder) {
-        //             throw std::invalid_argument("Order already exists, cannot submit an existing order");
-        //         }
-        //         match(order);
-        //         break;
-
-        //     case OrderType::Limit:
-        //         if (oldOrder) {
-        //             throw std::invalid_argument("Order already exists, cannot submit an existing order");
-        //         }
-        //         match(order);
-        //         addOrderToBook(order);
-        //         break;
-
-        //     case (OrderType::Modify):
-        //         if (!oldOrder) {
-        //             throw std::invalid_argument("Order does not exists, cannot modify it.");
-        //         }
-        //         if (oldOrder->getSide() != order.getSide()) {
-        //             throw std::invalid_argument("Modify orders only modify price or quantity");
-        //         }
-        //         fillModifyOrderPriceQuantity(order, *oldOrder);
-        //         book_.removeOrder(id);
-        //         match(order);
-        //         addOrderToBook(order);
-        //         break;
-
-        //     case (OrderType::Cancel):
-        //         if (!oldOrder) {
-        //             throw std::invalid_argument("Order does not exists, cannot cancel it.");
-        //         }
-        //         book_.removeOrder(id);
-        //         break;
-
-        //     default:
-        //         break;
-        // }
     }
 
     void match(Order& taker) {

@@ -26,20 +26,50 @@ TEST(OrderTest, ConstructorStoresFields) {
     EXPECT_EQ(order.getOrderId(), 42u);   // 'u' suffix: avoids signed/unsigned warnings
     EXPECT_EQ(order.getSide(), Side::Buy);
     EXPECT_EQ(order.getQuantity(), 10u);
-    ASSERT_TRUE(order.getPrice().has_value());
-    EXPECT_EQ(*order.getPrice(), 100u);
+    ASSERT_TRUE(order.hasPrice());
+    EXPECT_EQ(order.getPrice(), 100u);
 }
 
-TEST(OrderTest, ZeroQuantityThrows) {
-    EXPECT_THROW(Order(1, Side::Buy, OrderType::Limit, 100, 0), std::invalid_argument);
+TEST(OrderTest, ConstructFromNewOrderRequest) {
+    Order order(NewOrder(7, Side::Sell, OrderType::Limit, 101, 25));
+
+    EXPECT_EQ(order.getOrderId(), 7u);
+    EXPECT_EQ(order.getSide(), Side::Sell);
+    EXPECT_EQ(order.getOrderType(), OrderType::Limit);
+    EXPECT_EQ(order.getPrice(), 101u);
+    EXPECT_EQ(order.getQuantity(), 25u);
 }
 
-TEST(OrderTest, LimitOrderWithoutPriceThrows) {
-    EXPECT_THROW(Order(1, Side::Buy, OrderType::Limit, std::nullopt, 10), std::invalid_argument);
+// --- Request validation: done when the request is constructed ---
+
+TEST(NewOrderTest, ZeroQuantityThrows) {
+    EXPECT_THROW(NewOrder(1, Side::Buy, OrderType::Limit, 100, 0), std::invalid_argument);
 }
 
-TEST(OrderTest, MarketOrderWithoutPriceIsFine) {
-    EXPECT_NO_THROW(Order(1, Side::Buy, OrderType::Market, std::nullopt, 10));
+TEST(NewOrderTest, LimitOrderWithoutPriceThrows) {
+    EXPECT_THROW(NewOrder(1, Side::Buy, OrderType::Limit, std::nullopt, 10), std::invalid_argument);
+}
+
+TEST(NewOrderTest, LimitOrderWithZeroPriceThrows) {
+    EXPECT_THROW(NewOrder(1, Side::Buy, OrderType::Limit, 0, 10), std::invalid_argument);
+}
+
+TEST(NewOrderTest, MarketOrderWithoutPriceIsFine) {
+    EXPECT_NO_THROW(NewOrder(1, Side::Buy, OrderType::Market, std::nullopt, 10));
+}
+
+TEST(ModifyOrderTest, NothingToModifyThrows) {
+    EXPECT_THROW(ModifyOrder(1, std::nullopt, std::nullopt), std::invalid_argument);
+}
+
+TEST(ModifyOrderTest, ZeroPriceOrQuantityThrows) {
+    EXPECT_THROW(ModifyOrder(1, 0, std::nullopt), std::invalid_argument);
+    EXPECT_THROW(ModifyOrder(1, std::nullopt, 0), std::invalid_argument);
+}
+
+TEST(ModifyOrderTest, PriceOnlyOrQuantityOnlyIsFine) {
+    EXPECT_NO_THROW(ModifyOrder(1, 100, std::nullopt));
+    EXPECT_NO_THROW(ModifyOrder(1, std::nullopt, 10));
 }
 
 // =============================================================================
@@ -57,16 +87,16 @@ protected:
     // Runs before each TEST_F. (There's also TearDown() for cleanup after each one.)
     void SetUp() override {
         // Bids: 100 -> [#1:10, #2:20, #4:10] (total 40),  99 -> [#3:50]
-        engine.submit(Order(1, Side::Buy, OrderType::Limit, 100, 10));
-        engine.submit(Order(2, Side::Buy, OrderType::Limit, 100, 20));
-        engine.submit(Order(3, Side::Buy, OrderType::Limit, 99, 50));
-        engine.submit(Order(4, Side::Buy, OrderType::Limit, 100, 10));
+        engine.submit(NewOrder(1, Side::Buy, OrderType::Limit, 100, 10));
+        engine.submit(NewOrder(2, Side::Buy, OrderType::Limit, 100, 20));
+        engine.submit(NewOrder(3, Side::Buy, OrderType::Limit, 99, 50));
+        engine.submit(NewOrder(4, Side::Buy, OrderType::Limit, 100, 10));
 
         // Sells: 101 -> [#5:40, #7:80] (total 120),  102 -> [#8:50],  105 -> [#6:500]
-        engine.submit(Order(5, Side::Sell, OrderType::Limit, 101, 40));
-        engine.submit(Order(6, Side::Sell, OrderType::Limit, 105, 500));
-        engine.submit(Order(7, Side::Sell, OrderType::Limit, 101, 80));
-        engine.submit(Order(8, Side::Sell, OrderType::Limit, 102, 50));
+        engine.submit(NewOrder(5, Side::Sell, OrderType::Limit, 101, 40));
+        engine.submit(NewOrder(6, Side::Sell, OrderType::Limit, 105, 500));
+        engine.submit(NewOrder(7, Side::Sell, OrderType::Limit, 101, 80));
+        engine.submit(NewOrder(8, Side::Sell, OrderType::Limit, 102, 50));
     }
 };
 
@@ -158,7 +188,7 @@ TEST_F(OrderBookTest, AddingSellOrders) {
 
 TEST_F(OrderBookTest, CrossingBuyFillsInTimePriority) {
     // Buy 50 @ 101 -> takes all 40 from #5 (first in line), then 10 from #7.
-    engine.submit(Order(200, Side::Buy, OrderType::Limit, 101, 50));
+    engine.submit(NewOrder(200, Side::Buy, OrderType::Limit, 101, 50));
 
     EXPECT_FALSE(book.orderExists(5));
     Order* seven = book.getOrder(7);
@@ -169,26 +199,27 @@ TEST_F(OrderBookTest, CrossingBuyFillsInTimePriority) {
 
 
 TEST_F(OrderBookTest, CancelRemovesOrderAndEmptyLevel) {
-    engine.submit(Order(3, Side::Buy, OrderType::Cancel, std::nullopt, std::nullopt));
+    engine.submit(CancelOrder{3});
 
     EXPECT_FALSE(book.orderExists(3));
     EXPECT_EQ(book.getDepth(Side::Buy, 5), (Depth{{100, 40}}));
 }
 
-TEST_F(OrderBookTest, CancelNonExistingOrder) {
-    engine.submit(Order(99, Side::Buy, OrderType::Cancel, std::nullopt, std::nullopt));
-    
-    
+TEST_F(OrderBookTest, CancelNonExistingOrderThrows) {
+    EXPECT_THROW(engine.submit(CancelOrder{99}), std::invalid_argument);
+
+    // book is untouched
+    EXPECT_EQ(book.getDepth(Side::Buy, 5), (Depth{{100, 40}, {99, 50}}));
 }
 
 
 TEST_F(OrderBookTest, SubmittingDuplicateIdThrows) {
-    EXPECT_THROW(engine.submit(Order(1, Side::Buy, OrderType::Limit, 98, 5)),
+    EXPECT_THROW(engine.submit(NewOrder(1, Side::Buy, OrderType::Limit, 98, 5)),
                  std::invalid_argument);
 }
 
 TEST_F(OrderBookTest, FillingWithMarket) {
-    engine.submit(Order(200, Side::Sell, OrderType::Market, std::nullopt, 100));
+    engine.submit(NewOrder(200, Side::Sell, OrderType::Market, std::nullopt, 100));
 
     EXPECT_FALSE(book.orderExists(200));
     EXPECT_EQ(book.getDepth(Side::Buy, 5), Depth{});
@@ -197,8 +228,8 @@ TEST_F(OrderBookTest, FillingWithMarket) {
 TEST_F(OrderBookTest, TradesWithMarket) {
     const std::vector<Trade>& trades = engine.getTrades();
 
-    engine.submit(Order(9, Side::Sell, OrderType::Limit, 100, 30));
-    engine.submit(Order(10, Side::Sell, OrderType::Market, std::nullopt, 40));
+    engine.submit(NewOrder(9, Side::Sell, OrderType::Limit, 100, 30));
+    engine.submit(NewOrder(10, Side::Sell, OrderType::Market, std::nullopt, 40));
 
     std::vector<Trade> expectedTrades = {
         {1, 9, 100, 10},
@@ -212,8 +243,8 @@ TEST_F(OrderBookTest, TradesWithMarket) {
 TEST_F(OrderBookTest, TradesWithPartialFill) {
     const std::vector<Trade>& trades = engine.getTrades();
 
-    engine.submit(Order(9, Side::Sell, OrderType::Limit, 100, 10));
-    engine.submit(Order(10, Side::Sell, OrderType::Limit, 100, 40));
+    engine.submit(NewOrder(9, Side::Sell, OrderType::Limit, 100, 10));
+    engine.submit(NewOrder(10, Side::Sell, OrderType::Limit, 100, 40));
 
     std::vector<Trade> expectedTrades = {
         {1, 9, 100, 10},
