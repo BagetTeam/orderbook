@@ -17,12 +17,12 @@ struct PriceLevel {
     Quantity totalQuantity = 0;
     
     std::list<Order>::iterator push(Order order) {
-        totalQuantity += order.getQuantity();
+        totalQuantity += order.getRemainingQuantity();
         return orders.insert(orders.end(), order);
     }
 
     void erase(std::list<Order>::iterator it) {
-        totalQuantity -= it->getQuantity();
+        totalQuantity -= it->getRemainingQuantity();
         orders.erase(it);
     }
 
@@ -30,6 +30,11 @@ struct PriceLevel {
         it->fill(q);
         totalQuantity -= q;
     };
+
+    void moveToBack(std::list<Order>::iterator it, Quantity newRemQt) {
+        totalQuantity += newRemQt - it->getRemainingQuantity();
+        orders.splice(orders.end(), orders, it);
+    }
 
     bool empty() const { return orders.empty(); };
 };
