@@ -3,9 +3,13 @@
 #include "order.hpp"
 #include "orderbook.hpp"
 #include "ordertype.hpp"
+#include <algorithm>
 #include <gtest/gtest.h>
+#include <map>
 #include <optional>
+#include <random>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 
@@ -252,4 +256,302 @@ TEST_F(OrderBookTest, TradesWithPartialFill) {
         {4, 10, 100, 10}
     };
     EXPECT_EQ(trades,expectedTrades);
+}
+
+TEST_F(OrderBookTest, ModifyOrderException) {
+    EXPECT_THROW(engine.submit(ModifyOrder(999, 100, 10)), std::invalid_argument); // invalid id
+    EXPECT_THROW(engine.submit(ModifyOrder(999, std::nullopt, std::nullopt)), std::invalid_argument);
+    EXPECT_THROW(engine.submit(ModifyOrder(999, 0, std::nullopt)), std::invalid_argument); // invalid qty
+    EXPECT_THROW(engine.submit(ModifyOrder(999, 0, 10)), std::invalid_argument); // invalid qty
+    EXPECT_THROW(engine.submit(ModifyOrder(999, 100, 0)), std::invalid_argument); // invalid price
+
+    // book is untouched
+    EXPECT_EQ(book.getDepth(Side::Buy, 5), (Depth{{100, 40}, {99, 50}}));
+    EXPECT_EQ(book.getDepth(Side::Sell, 5), (Depth{{101, 120}, {102, 50}, {105, 500}}));
+}
+
+TEST_F(OrderBookTest, ModifyOrderFill) {
+    // Raising #3's price to 101 crosses the spread: takes 40 from #5, then 10 from #7.
+    engine.submit(ModifyOrder(3, 101, std::nullopt));
+
+    EXPECT_EQ(engine.getTrades(), (std::vector<Trade>{{5, 3, 101, 40}, {7, 3, 101, 10}}));
+    EXPECT_FALSE(book.orderExists(3));   // fully filled, so nothing rests
+    EXPECT_FALSE(book.orderExists(5));
+    EXPECT_EQ(book.getDepth(Side::Buy, 5), (Depth{{100, 40}}));
+    EXPECT_EQ(book.getDepth(Side::Sell, 1), (Depth{{101, 70}}));
+}
+
+TEST_F(OrderBookTest, MarketFullBuy) {
+    // The sell side holds 670 in total; the 30 left over must not rest in the book.
+    engine.submit(NewOrder(200, Side::Buy, OrderType::Market, std::nullopt, 700));
+
+    EXPECT_EQ(engine.getTrades(), (std::vector<Trade>{
+        {5, 200, 101, 40},
+        {7, 200, 101, 80},
+        {8, 200, 102, 50},
+        {6, 200, 105, 500}
+    }));
+    EXPECT_EQ(book.getDepth(Side::Sell, 5), Depth{});
+    EXPECT_FALSE(book.orderExists(200));
+    EXPECT_EQ(book.getDepth(Side::Buy, 5), (Depth{{100, 40}, {99, 50}}));
+}
+
+TEST_F(OrderBookTest, LimitFullBuyAtPriceLevel) {
+    // Exactly the 120 available at 101: that level disappears, and 102 is next.
+    engine.submit(NewOrder(200, Side::Buy, OrderType::Limit, 101, 120));
+
+    EXPECT_EQ(engine.getTrades(), (std::vector<Trade>{{5, 200, 101, 40}, {7, 200, 101, 80}}));
+    EXPECT_EQ(book.getDepth(Side::Sell, 5), (Depth{{102, 50}, {105, 500}}));
+    EXPECT_FALSE(book.orderExists(200));
+    EXPECT_EQ(book.bestBidPrice(), 100u);
+}
+
+TEST_F(OrderBookTest, LimitSweepsLevelsAndRestsRemainder) {
+    // Buy 200 @ 102 -> 120 at 101, 50 at 102, and the last 30 rest as the new best bid.
+    engine.submit(NewOrder(200, Side::Buy, OrderType::Limit, 102, 200));
+
+    EXPECT_EQ(engine.getTrades(), (std::vector<Trade>{
+        {5, 200, 101, 40},
+        {7, 200, 101, 80},
+        {8, 200, 102, 50}
+    }));
+    EXPECT_EQ(book.getDepth(Side::Buy, 5), (Depth{{102, 30}, {100, 40}, {99, 50}}));
+    EXPECT_EQ(book.getDepth(Side::Sell, 5), (Depth{{105, 500}}));
+}
+
+// --- Modify. The quantity in a ModifyOrder is the order's new *total* size,
+//     including whatever has already been filled. ---
+
+TEST_F(OrderBookTest, ModifyPriceMovesOrderToNewLevel) {
+    engine.submit(ModifyOrder(3, 98, std::nullopt));
+
+    EXPECT_EQ(book.getDepth(Side::Buy, 5), (Depth{{100, 40}, {98, 50}}));
+    ASSERT_NE(book.getOrder(3), nullptr);
+    EXPECT_EQ(book.getOrder(3)->getPrice(), 98u);
+}
+
+TEST_F(OrderBookTest, ModifyPriceJoinsBackOfQueue) {
+    engine.submit(ModifyOrder(3, 100, std::nullopt));
+    EXPECT_EQ(book.getDepth(Side::Buy, 5), (Depth{{100, 90}}));
+
+    // The 40 already waiting at 100 trade before #3 does.
+    engine.submit(NewOrder(200, Side::Sell, OrderType::Limit, 100, 45));
+    EXPECT_EQ(engine.getTrades(), (std::vector<Trade>{
+        {1, 200, 100, 10},
+        {2, 200, 100, 20},
+        {4, 200, 100, 10},
+        {3, 200, 100, 5}
+    }));
+}
+
+TEST_F(OrderBookTest, ModifyQuantityUpLosesPriority) {
+    engine.submit(ModifyOrder(1, std::nullopt, 25));
+
+    EXPECT_EQ(book.getDepth(Side::Buy, 1), (Depth{{100, 55}}));
+    ASSERT_NE(book.getOrder(1), nullptr);
+    EXPECT_EQ(book.getOrder(1)->getQuantity(), 25u);
+    EXPECT_EQ(book.bestBidOrder()->getOrderId(), 2u);
+}
+
+TEST_F(OrderBookTest, ModifyQuantityDownKeepsPriority) {
+    engine.submit(ModifyOrder(1, std::nullopt, 6));
+
+    EXPECT_EQ(book.getDepth(Side::Buy, 1), (Depth{{100, 36}}));
+    EXPECT_EQ(book.bestBidOrder()->getOrderId(), 1u);
+    EXPECT_EQ(book.bestBidOrder()->getQuantity(), 6u);
+}
+
+TEST_F(OrderBookTest, ModifyQuantityDownIsNotAFill) {
+    engine.submit(ModifyOrder(1, std::nullopt, 6));
+
+    ASSERT_NE(book.getOrder(1), nullptr);
+    EXPECT_EQ(book.getOrder(1)->getOriginalQuantity(), 6u);
+    EXPECT_EQ(book.getOrder(1)->getFilledQuantity(), 0u);
+}
+
+TEST_F(OrderBookTest, ModifyToSameQuantityTwiceChangesNothing) {
+    engine.submit(ModifyOrder(1, std::nullopt, 6));
+    engine.submit(ModifyOrder(1, std::nullopt, 6));
+
+    ASSERT_NE(book.getOrder(1), nullptr);
+    EXPECT_EQ(book.getOrder(1)->getQuantity(), 6u);
+    EXPECT_EQ(book.getDepth(Side::Buy, 1), (Depth{{100, 36}}));
+}
+
+TEST_F(OrderBookTest, ModifyQuantityDownRepeatedly) {
+    engine.submit(ModifyOrder(1, std::nullopt, 6));
+    engine.submit(ModifyOrder(1, std::nullopt, 4));
+
+    ASSERT_NE(book.getOrder(1), nullptr);
+    EXPECT_EQ(book.getOrder(1)->getQuantity(), 4u);
+    EXPECT_EQ(book.getDepth(Side::Buy, 1), (Depth{{100, 34}}));
+}
+
+TEST_F(OrderBookTest, ModifyPartiallyFilledQuantity) {
+    engine.submit(NewOrder(200, Side::Sell, OrderType::Limit, 100, 4)); // #1: 4 of 10 filled
+    engine.submit(ModifyOrder(1, std::nullopt, 8));
+
+    ASSERT_NE(book.getOrder(1), nullptr);
+    EXPECT_EQ(book.getOrder(1)->getQuantity(), 4u);   // 8 total - 4 filled
+    EXPECT_EQ(book.getDepth(Side::Buy, 1), (Depth{{100, 34}}));
+}
+
+TEST_F(OrderBookTest, ModifyPartiallyFilledPriceKeepsRemaining) {
+    engine.submit(NewOrder(200, Side::Sell, OrderType::Limit, 100, 4)); // #1: 6 left
+    engine.submit(ModifyOrder(1, 98, std::nullopt));
+
+    EXPECT_EQ(book.getDepth(Side::Buy, 5), (Depth{{100, 30}, {99, 50}, {98, 6}}));
+}
+
+TEST_F(OrderBookTest, ModifyQuantityToFilledAmountRemovesOrder) {
+    engine.submit(NewOrder(200, Side::Sell, OrderType::Limit, 100, 4)); // #1: 4 of 10 filled
+    engine.submit(ModifyOrder(1, std::nullopt, 4));
+
+    EXPECT_FALSE(book.orderExists(1));
+    EXPECT_EQ(book.getDepth(Side::Buy, 1), (Depth{{100, 30}}));
+}
+
+// =============================================================================
+// 3. Randomized tests: send the same random requests to the real engine and to a
+//    deliberately simple, slow one, and check that they always agree.
+// =============================================================================
+
+class SimpleBook {
+public:
+    struct Resting {
+        OrderID id;
+        Side side;
+        Price price;
+        Quantity total;
+        Quantity filled;
+    };
+
+    std::vector<Resting> orders;   // oldest first, so position is time priority
+    std::vector<Trade> trades;
+
+    void add(const NewOrder& req) {
+        bool isMarket = req.orderType == OrderType::Market;
+        matchThenRest({req.id, req.side, req.price.value_or(0), req.quantity, 0}, isMarket);
+    }
+
+    void cancel(OrderID id) { orders.erase(find(id)); }
+
+    void modify(const ModifyOrder& req) {
+        auto it = find(req.id);
+        Resting changed = *it;
+        changed.price = req.price.value_or(it->price);
+        changed.total = req.quantity.value_or(it->total);
+
+        if (changed.total <= changed.filled) {
+            orders.erase(it);
+        } else if (changed.price == it->price && changed.total <= it->total) {
+            *it = changed;         // keeps its place in the queue
+        } else {
+            orders.erase(it);
+            matchThenRest(changed, false);
+        }
+    }
+
+    Depth depth(Side side) const {
+        std::map<Price, Quantity> levels;
+        for (const Resting& o : orders)
+            if (o.side == side) levels[o.price] += o.total - o.filled;
+        if (side == Side::Buy) return Depth(levels.rbegin(), levels.rend());
+        return Depth(levels.begin(), levels.end());
+    }
+
+private:
+    std::vector<Resting>::iterator find(OrderID id) {
+        return std::find_if(orders.begin(), orders.end(),
+                            [id](const Resting& o) { return o.id == id; });
+    }
+
+    void matchThenRest(Resting taker, bool isMarket) {
+        while (taker.filled < taker.total) {
+            // Scan everything for the best price; strict comparison keeps the oldest on ties.
+            auto best = orders.end();
+            for (auto it = orders.begin(); it != orders.end(); ++it) {
+                if (it->side == taker.side) continue;
+                bool buying = taker.side == Side::Buy;
+                bool crosses = isMarket || (buying ? it->price <= taker.price : it->price >= taker.price);
+                if (!crosses) continue;
+                if (best == orders.end() ||
+                    (buying ? it->price < best->price : it->price > best->price)) best = it;
+            }
+            if (best == orders.end()) break;
+
+            Quantity fill = std::min(taker.total - taker.filled, best->total - best->filled);
+            trades.push_back({best->id, taker.id, best->price, fill});
+            taker.filled += fill;
+            best->filled += fill;
+            if (best->filled == best->total) orders.erase(best);
+        }
+        if (!isMarket && taker.filled < taker.total) orders.push_back(taker);
+    }
+};
+
+// Stops at the first disagreement. The seed is fixed, so a failure is reproducible.
+void compareWithSimpleBook(unsigned seed, bool withModifies) {
+    std::mt19937 rng(seed);
+    auto random = [&rng](unsigned low, unsigned high) {
+        return low + static_cast<unsigned>(rng() % (high - low + 1));
+    };
+
+    OrderBook book;
+    MatchingEngine engine{book};
+    SimpleBook simple;
+    OrderID nextId = 1;
+
+    for (int step = 0; step < 2000; step++) {
+        SCOPED_TRACE("seed " + std::to_string(seed) + ", step " + std::to_string(step));
+        size_t tradesBefore = simple.trades.size();
+        unsigned action = random(1, 100);
+
+        if (simple.orders.empty() || action <= 60) {
+            bool isMarket = random(1, 10) == 1;
+            NewOrder req(nextId++,
+                         random(0, 1) ? Side::Buy : Side::Sell,
+                         isMarket ? OrderType::Market : OrderType::Limit,
+                         isMarket ? std::nullopt : std::optional<Price>(random(95, 105)),
+                         random(1, 50));
+            simple.add(req);
+            engine.submit(req);
+        } else {
+            OrderID id = simple.orders[random(0, simple.orders.size() - 1)].id;
+            if (withModifies && action <= 80) {
+                unsigned fields = random(1, 3);   // 1: price, 2: quantity, 3: both
+                ModifyOrder req(id,
+                                fields != 2 ? std::optional<Price>(random(95, 105)) : std::nullopt,
+                                fields != 1 ? std::optional<Quantity>(random(1, 50)) : std::nullopt);
+                simple.modify(req);
+                engine.submit(req);
+            } else {
+                simple.cancel(id);
+                engine.submit(CancelOrder{id});
+            }
+        }
+
+        ASSERT_EQ(book.getDepth(Side::Buy, 100), simple.depth(Side::Buy));
+        ASSERT_EQ(book.getDepth(Side::Sell, 100), simple.depth(Side::Sell));
+        ASSERT_EQ(engine.getTrades().size(), simple.trades.size());
+        for (size_t i = tradesBefore; i < simple.trades.size(); i++)
+            ASSERT_EQ(engine.getTrades()[i], simple.trades[i]);
+    }
+
+    // Every order left over must match individually, not just in the level totals.
+    for (const SimpleBook::Resting& expected : simple.orders) {
+        Order* order = book.getOrder(expected.id);
+        ASSERT_NE(order, nullptr);
+        EXPECT_EQ(order->getQuantity(), expected.total - expected.filled);
+    }
+}
+
+TEST(RandomizedTest, AddCancelMatchAgreesWithSimpleBook) {
+    for (unsigned seed = 1; seed <= 10; seed++)
+        ASSERT_NO_FATAL_FAILURE(compareWithSimpleBook(seed, false));
+}
+
+TEST(RandomizedTest, WithModifiesAgreesWithSimpleBook) {
+    for (unsigned seed = 1; seed <= 10; seed++)
+        ASSERT_NO_FATAL_FAILURE(compareWithSimpleBook(seed, true));
 }
