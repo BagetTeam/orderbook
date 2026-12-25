@@ -78,18 +78,31 @@ public:
             removeInBook(bidBook_, locIt, id);
         else removeInBook(sellBook_, locIt, id);
     }
-
-    void updateOrderQuantity(OrderID id, Quantity newQty) {
+    
+    void updateOrder(OrderID id, Price price, Quantity qt) {
         auto locIt = orders_.find(id);
         if (locIt == orders_.end()) 
             throw std::invalid_argument("Order " + std::to_string(id) + " does not exist");
         
-        if (newQty - locIt->second.it->getFilledQuantity() <= 0) {
+        if (qt - locIt->second.it->getFilledQuantity() <= 0) {
             if (locIt->second.side == Side::Buy) removeInBook(bidBook_, locIt, id);
             else removeInBook(sellBook_, locIt, id);
+            return;
+        }
+
+        Price oldPrice = locIt->second.price;
+        // remove and add to new PriceLevel
+        if (price != oldPrice) {
+            Order order = *locIt->second.it;
+            if (locIt->second.side == Side::Buy) removeInBook(bidBook_, locIt, id);
+            else removeInBook(sellBook_, locIt, id);
+            order.setPrice(price);
+            order.setQuantity(qt);
+            addOrder(order);
         }
         else {
-            Quantity diff = locIt->second.it->getOriginalQuantity() - newQty;
+            // if qt decrease, just decrease. If not, move to back of priceLevel 
+            Quantity diff = locIt->second.it->getOriginalQuantity() - qt;
             if (diff > 0) { // reduced quantity
                 if (locIt->second.side == Side::Buy) reduceInBook(bidBook_, locIt, id, diff);
                 else reduceInBook(sellBook_, locIt, id, diff);
