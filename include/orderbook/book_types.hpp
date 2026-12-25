@@ -31,8 +31,11 @@ struct PriceLevel {
         totalQuantity -= q;
     };
 
-    void moveToBack(std::list<Order>::iterator it, Quantity newRemQt) {
-        totalQuantity += newRemQt - it->getRemainingQuantity();
+    void modifyQty(std::list<Order>::iterator it, Quantity q) {
+        totalQuantity += q - it->getRemainingQuantity();
+    }
+
+    void moveToBack(std::list<Order>::iterator it) {
         orders.splice(orders.end(), orders, it);
     }
 
