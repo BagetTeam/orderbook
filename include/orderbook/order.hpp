@@ -31,7 +31,7 @@ class Order {
         OrderID getOrderId() const { return orderId_; }
         Quantity getOriginalQuantity() const { return originalQuantity_; }
         Quantity getFilledQuantity() const { return filledQuantity_; }
-        Quantity getQuantity() const { return originalQuantity_ - filledQuantity_; }
+        Quantity getRemainingQuantity() const { return originalQuantity_ - filledQuantity_; }
         Price getPrice() const { return price_.value(); }
         Side getSide() const { return side_; }
         OrderType getOrderType() const { return orderType_; }

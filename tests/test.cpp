@@ -29,7 +29,7 @@ TEST(OrderTest, ConstructorStoresFields) {
     //   the lines after it would crash otherwise (e.g. dereferencing).
     EXPECT_EQ(order.getOrderId(), 42u);   // 'u' suffix: avoids signed/unsigned warnings
     EXPECT_EQ(order.getSide(), Side::Buy);
-    EXPECT_EQ(order.getQuantity(), 10u);
+    EXPECT_EQ(order.getRemainingQuantity(), 10u);
     ASSERT_TRUE(order.hasPrice());
     EXPECT_EQ(order.getPrice(), 100u);
 }
@@ -41,7 +41,7 @@ TEST(OrderTest, ConstructFromNewOrderRequest) {
     EXPECT_EQ(order.getSide(), Side::Sell);
     EXPECT_EQ(order.getOrderType(), OrderType::Limit);
     EXPECT_EQ(order.getPrice(), 101u);
-    EXPECT_EQ(order.getQuantity(), 25u);
+    EXPECT_EQ(order.getRemainingQuantity(), 25u);
 }
 
 // --- Request validation: done when the request is constructed ---
@@ -125,7 +125,7 @@ TEST_F(OrderBookTest, LookupFindsRestingOrder) {
     EXPECT_EQ(order->getOrderId(), 3u);
     EXPECT_EQ(order->getSide(), Side::Buy);
     EXPECT_EQ(order->getPrice(), 99u);
-    EXPECT_EQ(order->getQuantity(), 50u);
+    EXPECT_EQ(order->getRemainingQuantity(), 50u);
 
     auto it = book.getOrderIt(3);
     ASSERT_TRUE(it.has_value());
@@ -197,7 +197,7 @@ TEST_F(OrderBookTest, CrossingBuyFillsInTimePriority) {
     EXPECT_FALSE(book.orderExists(5));
     Order* seven = book.getOrder(7);
     ASSERT_NE(seven, nullptr);           // stop here if null, so the next line can't crash
-    EXPECT_EQ(seven->getQuantity(), 70u);
+    EXPECT_EQ(seven->getRemainingQuantity(), 70u);
     EXPECT_FALSE(book.orderExists(200)); // fully filled, so nothing rests
 }
 
@@ -349,7 +349,7 @@ TEST_F(OrderBookTest, ModifyQuantityUpLosesPriority) {
 
     EXPECT_EQ(book.getDepth(Side::Buy, 1), (Depth{{100, 55}}));
     ASSERT_NE(book.getOrder(1), nullptr);
-    EXPECT_EQ(book.getOrder(1)->getQuantity(), 25u);
+    EXPECT_EQ(book.getOrder(1)->getRemainingQuantity(), 25u);
     EXPECT_EQ(book.bestBidOrder()->getOrderId(), 2u);
 }
 
@@ -358,7 +358,7 @@ TEST_F(OrderBookTest, ModifyQuantityDownKeepsPriority) {
 
     EXPECT_EQ(book.getDepth(Side::Buy, 1), (Depth{{100, 36}}));
     EXPECT_EQ(book.bestBidOrder()->getOrderId(), 1u);
-    EXPECT_EQ(book.bestBidOrder()->getQuantity(), 6u);
+    EXPECT_EQ(book.bestBidOrder()->getRemainingQuantity(), 6u);
 }
 
 TEST_F(OrderBookTest, ModifyQuantityDownIsNotAFill) {
@@ -374,7 +374,7 @@ TEST_F(OrderBookTest, ModifyToSameQuantityTwiceChangesNothing) {
     engine.submit(ModifyOrder(1, std::nullopt, 6));
 
     ASSERT_NE(book.getOrder(1), nullptr);
-    EXPECT_EQ(book.getOrder(1)->getQuantity(), 6u);
+    EXPECT_EQ(book.getOrder(1)->getRemainingQuantity(), 6u);
     EXPECT_EQ(book.getDepth(Side::Buy, 1), (Depth{{100, 36}}));
 }
 
@@ -383,7 +383,7 @@ TEST_F(OrderBookTest, ModifyQuantityDownRepeatedly) {
     engine.submit(ModifyOrder(1, std::nullopt, 4));
 
     ASSERT_NE(book.getOrder(1), nullptr);
-    EXPECT_EQ(book.getOrder(1)->getQuantity(), 4u);
+    EXPECT_EQ(book.getOrder(1)->getRemainingQuantity(), 4u);
     EXPECT_EQ(book.getDepth(Side::Buy, 1), (Depth{{100, 34}}));
 }
 
@@ -392,7 +392,7 @@ TEST_F(OrderBookTest, ModifyPartiallyFilledQuantity) {
     engine.submit(ModifyOrder(1, std::nullopt, 8));
 
     ASSERT_NE(book.getOrder(1), nullptr);
-    EXPECT_EQ(book.getOrder(1)->getQuantity(), 4u);   // 8 total - 4 filled
+    EXPECT_EQ(book.getOrder(1)->getRemainingQuantity(), 4u);   // 8 total - 4 filled
     EXPECT_EQ(book.getDepth(Side::Buy, 1), (Depth{{100, 34}}));
 }
 
@@ -542,7 +542,7 @@ void compareWithSimpleBook(unsigned seed, bool withModifies) {
     for (const SimpleBook::Resting& expected : simple.orders) {
         Order* order = book.getOrder(expected.id);
         ASSERT_NE(order, nullptr);
-        EXPECT_EQ(order->getQuantity(), expected.total - expected.filled);
+        EXPECT_EQ(order->getRemainingQuantity(), expected.total - expected.filled);
     }
 }
 
