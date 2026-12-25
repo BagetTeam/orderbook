@@ -102,14 +102,8 @@ public:
         }
         else {
             // if qt decrease, just decrease. If not, move to back of priceLevel 
-            Quantity diff = locIt->second.it->getOriginalQuantity() - qt;
-            if (diff > 0) { // reduced quantity
-                if (locIt->second.side == Side::Buy) reduceInBook(bidBook_, locIt, id, diff);
-                else reduceInBook(sellBook_, locIt, id, diff);
-            }
-            else {
-
-            }
+            if (locIt->second.side == Side::Buy) updateQuantity(bidBook_, locIt, id, qt);
+            else updateQuantity(sellBook_, locIt, id, qt);
         }
     }
 
@@ -118,7 +112,7 @@ public:
         if (locIt == orders_.end()) 
             throw std::invalid_argument("Order " + std::to_string(id) + " does not exist");
         
-        if (remove > locIt->second.it->getQuantity())
+        if (remove > locIt->second.it->getRemainingQuantity())
             throw std::runtime_error("Removing more quantity than what exists");
         
         if (locIt->second.side == Side::Buy) reduceInBook(bidBook_, locIt, id, remove);
@@ -184,10 +178,24 @@ private:
             throw std::runtime_error("Order " + std::to_string(id) + " exists but isn't in book");
         }
         it->second.reduce(loc.it, remove);
-        if (loc.it->getQuantity() == 0) {
+        if (loc.it->getRemainingQuantity() == 0) {
             orderDelete(book, it, locIt);
         }
     }
 
+    template<typename Book>
+    void updateQuantity(Book& book, std::unordered_map<OrderID, OrderLocation>::iterator locIt, OrderID id, Quantity newQty) {
+        auto& loc = locIt->second;
+        auto it = book.find(loc.price);
+        if (it == book.end()) {
+            throw std::runtime_error("Order " + std::to_string(id) + " exists but isn't in book");
+        }
+        Quantity oldQty = loc.it->getOriginalQuantity();
+        it->second.modifyQty(loc.it, newQty - loc.it->getFilledQuantity())
+        loc.it->setQuantity(newQty);
+        if (oldQty < newQty) {
+            it->second.moveToBack(loc.it)
+        }
+    }
 };
 

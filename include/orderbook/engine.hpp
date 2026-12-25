@@ -22,24 +22,15 @@ public:
             },
 
             [this](ModifyOrder modifyOrder) {
-                Order* order = book_.getOrder(modifyOrder.id);
+                OrderID id = modifyOrder.id;
+                Order* order = book_.getOrder(id);
                 if (!order) {
                     throw std::invalid_argument("Order does not exists, cannot modify it.");
                 }
                 Price newPrice = modifyOrder.price.value_or(order->getPrice());
                 Quantity newQuantity = modifyOrder.quantity.value_or(order->getOriginalQuantity());
 
-                if (newQuantity <= order->getFilledQuantity()) {
-                    book_.removeOrder(modifyOrder.id);
-                    return;
-                }
-
-                bool movesToBack = newPrice != order->getPrice() ||             // price changed
-                                    newQuantity > order->getOriginalQuantity(); // quantity increased
-                
-                if (!movesToBack) { // just a resize of order
-                    book_.updateOrderQuantity(modifyOrder.id, newQuantity);
-                }
+                book_.updateOrder(id, newPrice, newQuantity);
             },
             [this](CancelOrder cancelOrder) {
                 if (!book_.orderExists(cancelOrder.id)) {
@@ -51,11 +42,11 @@ public:
     }
 
     void match(Order& taker) {
-        while (taker.getQuantity() > 0) {
+        while (taker.getRemainingQuantity() > 0) {
             Order* maker = (taker.getSide() == Side::Buy) ? book_.bestSellOrder() : book_.bestBidOrder();
             if (!maker || !crosses(taker, *maker)) break;
 
-            Quantity fill = std::min(maker->getQuantity(), taker.getQuantity());
+            Quantity fill = std::min(maker->getRemainingQuantity(), taker.getRemainingQuantity());
             trades_.push_back({ maker->getOrderId(),
                                 taker.getOrderId(),
                                 maker->getPrice(),
@@ -74,7 +65,7 @@ public:
     }
 
     void addOrderToBook(Order& taker) {
-        if (taker.getQuantity() <= 0) return;
+        if (taker.getRemainingQuantity() <= 0) return;
         if (taker.getOrderType() != OrderType::Limit) return;
 
         book_.addOrder(taker);
