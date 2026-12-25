@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.16)
 project(orderbook LANGUAGES CXX)
 
+# Default to an optimized build; override with -DCMAKE_BUILD_TYPE=Debug
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Fix policy warning about timestamps

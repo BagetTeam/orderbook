@@ -191,10 +191,10 @@ private:
             throw std::runtime_error("Order " + std::to_string(id) + " exists but isn't in book");
         }
         Quantity oldQty = loc.it->getOriginalQuantity();
-        it->second.modifyQty(loc.it, newQty - loc.it->getFilledQuantity())
+        it->second.modifyQty(loc.it, newQty - loc.it->getFilledQuantity());
         loc.it->setQuantity(newQty);
         if (oldQty < newQty) {
-            it->second.moveToBack(loc.it)
+            it->second.moveToBack(loc.it);
         }
     }
 };
