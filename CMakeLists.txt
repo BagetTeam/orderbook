@@ -45,6 +45,13 @@ target_include_directories(run_tests PRIVATE
 
 target_compile_features(run_tests PRIVATE cxx_std_17)
 
+add_executable(bench bench/bench.cpp)
+target_include_directories(
+  bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include/orderbook
+)
+target_compile_features(bench PRIVATE cxx_std_17)
+
+
 # Lets `ctest` (and VS Code's Testing panel via CMake Tools) find each TEST individually
 enable_testing()
 include(GoogleTest)
