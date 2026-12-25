@@ -27,10 +27,19 @@ public:
                 if (!order) {
                     throw std::invalid_argument("Order does not exists, cannot modify it.");
                 }
-                Price newPrice = modifyOrder.price.value_or(order->getPrice());
+                Price oldPrice = order->getPrice();
+                Price newPrice = modifyOrder.price.value_or(oldPrice);
                 Quantity newQuantity = modifyOrder.quantity.value_or(order->getOriginalQuantity());
-
-                book_.updateOrder(id, newPrice, newQuantity);
+                
+                // if price change, run match()
+                if (oldPrice != newPrice) {
+                    Order newOrder = Order(id, order->getSide(), OrderType::Limit, newPrice, newQuantity);
+                    book_.removeOrder(id);
+                    match(newOrder);
+                    addOrderToBook(newOrder);
+                } else {
+                    book_.updateOrderQty(id, newQuantity);
+                }
             },
             [this](CancelOrder cancelOrder) {
                 if (!book_.orderExists(cancelOrder.id)) {
