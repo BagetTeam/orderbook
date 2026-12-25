@@ -31,9 +31,14 @@ public:
                 Price newPrice = modifyOrder.price.value_or(oldPrice);
                 Quantity newQuantity = modifyOrder.quantity.value_or(order->getOriginalQuantity());
                 
+                if (newQuantity <= order->getFilledQuantity()) {
+                    book_.removeOrder(id);
+                }
                 // if price change, run match()
-                if (oldPrice != newPrice) {
-                    Order newOrder = Order(id, order->getSide(), OrderType::Limit, newPrice, newQuantity);
+                else if (oldPrice != newPrice) {
+                    Order newOrder = *order;
+                    newOrder.setPrice(newPrice);
+                    newOrder.setQuantity(newQuantity);
                     book_.removeOrder(id);
                     match(newOrder);
                     addOrderToBook(newOrder);

@@ -83,12 +83,6 @@ public:
         auto locIt = orders_.find(id);
         if (locIt == orders_.end()) 
             throw std::invalid_argument("Order " + std::to_string(id) + " does not exist");
-        
-        if (qt - locIt->second.it->getFilledQuantity() <= 0) {
-            if (locIt->second.side == Side::Buy) removeInBook(bidBook_, locIt, id);
-            else removeInBook(sellBook_, locIt, id);
-            return;
-        }
 
         // if qt decrease, just decrease. If not, move to back of priceLevel 
         if (locIt->second.side == Side::Buy) updateQuantity(bidBook_, locIt, id, qt);
